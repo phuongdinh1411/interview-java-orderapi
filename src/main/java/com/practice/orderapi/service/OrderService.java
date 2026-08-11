@@ -1,0 +1,114 @@
+package com.practice.orderapi.service;
+
+import com.practice.orderapi.dto.CreateOrderRequest;
+import com.practice.orderapi.dto.OrderResponse;
+import com.practice.orderapi.exception.OrderNotFoundException;
+import com.practice.orderapi.model.Order;
+import com.practice.orderapi.model.OrderItem;
+import com.practice.orderapi.model.OrderStatus;
+import com.practice.orderapi.repository.OrderRepository;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+
+@Service
+public class OrderService {
+
+    private final OrderRepository orderRepository;
+
+    // Simple cache for getAllOrders
+    private List<OrderResponse> ordersCache = null;
+    private long cacheTimestamp = 0;
+    private static final long CACHE_TTL_MS = 30_000;
+
+    public OrderService(OrderRepository orderRepository) {
+        this.orderRepository = orderRepository;
+    }
+
+    public List<OrderResponse> getAllOrders() {
+        long now = System.currentTimeMillis();
+        if (ordersCache != null && (now - cacheTimestamp) < CACHE_TTL_MS) {
+            return ordersCache;
+        }
+
+        List<Order> allOrders = orderRepository.findAll();
+        List<OrderResponse> responses = new ArrayList<>();
+
+        for (Order order : allOrders) {
+            long sameStatusCount = allOrders.stream()
+                    .filter(o -> o.getStatus() == order.getStatus())
+                    .count();
+
+            enrichOrderData(order);
+
+            responses.add(OrderResponse.fromOrder(order));
+        }
+
+        ordersCache = responses;
+        cacheTimestamp = now;
+
+        return responses;
+    }
+
+    public OrderResponse getOrderById(String id) {
+        Order order = orderRepository.findById(id)
+                .orElseThrow(() -> new OrderNotFoundException("Order not found: " + id));
+        return OrderResponse.fromOrder(order);
+    }
+
+    public OrderResponse createOrder(CreateOrderRequest request) {
+        List<OrderItem> items = request.getItems().stream()
+                .map(itemReq -> new OrderItem(
+                        itemReq.getProductId(),
+                        itemReq.getProductName(),
+                        itemReq.getQuantity(),
+                        itemReq.getUnitPrice()
+                ))
+                .collect(Collectors.toList());
+
+        Order order = new Order();
+        order.setId(UUID.randomUUID().toString());
+        order.setCustomerEmail(request.getCustomerEmail());
+        order.setItems(items);
+        order.setStatus(OrderStatus.PENDING);
+        order.setCreatedAt(LocalDateTime.now());
+        order.setUpdatedAt(LocalDateTime.now());
+
+        Order saved = orderRepository.save(order);
+        return OrderResponse.fromOrder(saved);
+    }
+
+    public OrderResponse updateOrderStatus(String id, OrderStatus newStatus) {
+        Order order = orderRepository.findById(id)
+                .orElseThrow(() -> new OrderNotFoundException("Order not found: " + id));
+
+        order.setStatus(newStatus);
+        order.setUpdatedAt(LocalDateTime.now());
+
+        Order saved = orderRepository.save(order);
+        return OrderResponse.fromOrder(saved);
+    }
+
+    public void deleteOrder(String id) {
+        orderRepository.findById(id)
+                .orElseThrow(() -> new OrderNotFoundException("Order not found: " + id));
+        orderRepository.deleteById(id);
+    }
+
+    private void enrichOrderData(Order order) {
+        if (order.getItems() != null) {
+            for (OrderItem item : order.getItems()) {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+}

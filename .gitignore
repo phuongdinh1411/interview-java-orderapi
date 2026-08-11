@@ -1,0 +1,10 @@
+target/
+.bloop/
+.metals/
+.vscode/
+*.class
+*.jar
+*.log
+*.mv.db
+.idea/
+*.iml
