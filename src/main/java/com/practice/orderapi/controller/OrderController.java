@@ -1,5 +1,7 @@
 package com.practice.orderapi.controller;
 
+import com.practice.orderapi.distributed.DistributedCounterService;
+import com.practice.orderapi.distributed.LeaderElectionService;
 import com.practice.orderapi.dto.CreateOrderRequest;
 import com.practice.orderapi.dto.OrderResponse;
 import com.practice.orderapi.dto.UpdateStatusRequest;
@@ -18,10 +20,17 @@ public class OrderController {
 
     private final OrderService orderService;
     private final InventoryService inventoryService;
+    private final DistributedCounterService orderCounter;
+    private final LeaderElectionService leaderElection;
 
-    public OrderController(OrderService orderService, InventoryService inventoryService) {
+    public OrderController(OrderService orderService,
+                           InventoryService inventoryService,
+                           DistributedCounterService orderCounter,
+                           LeaderElectionService leaderElection) {
         this.orderService = orderService;
         this.inventoryService = inventoryService;
+        this.orderCounter = orderCounter;
+        this.leaderElection = leaderElection;
     }
 
     @GetMapping
@@ -59,5 +68,20 @@ public class OrderController {
     public ResponseEntity<Map<String, Object>> getStock(@PathVariable String productId) {
         int available = inventoryService.getStock(productId);
         return ResponseEntity.ok(Map.of("productId", productId, "available", available));
+    }
+
+    @GetMapping("/count")
+    public ResponseEntity<Map<String, Object>> getOrderCount() {
+        long count = orderCounter.getCount();
+        return ResponseEntity.ok(Map.of("count", count, "note", "eventually consistent"));
+    }
+
+    @GetMapping("/leader")
+    public ResponseEntity<Map<String, Object>> getLeaderInfo() {
+        return ResponseEntity.ok(Map.of(
+                "leaderId", leaderElection.getLeaderId(),
+                "localNodeId", leaderElection.getLocalNodeId(),
+                "isThisNodeLeader", leaderElection.isLeader()
+        ));
     }
 }

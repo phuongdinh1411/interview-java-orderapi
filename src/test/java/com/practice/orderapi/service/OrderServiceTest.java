@@ -1,5 +1,10 @@
 package com.practice.orderapi.service;
 
+import com.practice.orderapi.distributed.DistributedCacheService;
+import com.practice.orderapi.distributed.DistributedCounterService;
+import com.practice.orderapi.distributed.DistributedLockService;
+import com.practice.orderapi.distributed.EventBusService;
+import com.practice.orderapi.distributed.LeaderElectionService;
 import com.practice.orderapi.dto.CreateOrderRequest;
 import com.practice.orderapi.dto.OrderResponse;
 import com.practice.orderapi.exception.OrderNotFoundException;
@@ -21,6 +26,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -34,6 +40,21 @@ class OrderServiceTest {
 
     @Mock
     private DuplicateOrderDetector duplicateDetector;
+
+    @Mock
+    private DistributedCacheService distributedCache;
+
+    @Mock
+    private DistributedLockService lockService;
+
+    @Mock
+    private EventBusService eventBus;
+
+    @Mock
+    private LeaderElectionService leaderElection;
+
+    @Mock
+    private DistributedCounterService orderCounter;
 
     @InjectMocks
     private OrderService orderService;
@@ -64,6 +85,7 @@ class OrderServiceTest {
     @Test
     void getOrderById_existingId_returnsOrder() {
         when(orderRepository.findById("ord-001")).thenReturn(Optional.of(sampleOrder));
+        when(distributedCache.get(anyString())).thenReturn(Optional.empty());
 
         OrderResponse result = orderService.getOrderById("ord-001");
 
@@ -74,6 +96,7 @@ class OrderServiceTest {
     @Test
     void getOrderById_nonExistingId_throwsException() {
         when(orderRepository.findById("ord-999")).thenReturn(Optional.empty());
+        when(distributedCache.get(anyString())).thenReturn(Optional.empty());
 
         assertThrows(OrderNotFoundException.class, () -> {
             orderService.getOrderById("ord-999");
@@ -86,6 +109,7 @@ class OrderServiceTest {
         when(inventoryService.hasStock(any(), any(Integer.class))).thenReturn(true);
         when(inventoryService.reserveStock(any(), any(Integer.class))).thenReturn(true);
         when(duplicateDetector.isDuplicate(any(), any())).thenReturn(false);
+        when(lockService.acquireLock(anyString())).thenReturn(true);
 
         CreateOrderRequest request = new CreateOrderRequest();
         try {

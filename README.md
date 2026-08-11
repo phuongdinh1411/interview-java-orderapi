@@ -29,6 +29,8 @@ No database or external dependencies required — everything runs in-memory.
 | POST | /api/ai/completions/tool-result | Submit tool call result |
 | GET | /api/ai/usage | Usage stats for tenant |
 | GET | /api/orders/stock/{productId} | Check inventory stock |
+| GET | /api/orders/count | Order count (distributed counter) |
+| GET | /api/orders/leader | Leader election info |
 
 ### Authentication
 
@@ -97,6 +99,11 @@ Users have reported the following categories of problems:
 15. **Cost-Based Rate Limiting** — Budget enforcement fails under concurrency; overdraft possible
 16. **Inventory / Flash Sale** — Stock oversells under concurrent orders; race conditions in reservation
 17. **Duplicate Detection** — Duplicate order detector fails under concurrent load; not thread-safe
+18. **Distributed Cache** — Write-behind propagation breaks read-your-own-writes; invalidation races
+19. **Distributed Locking** — Lock TTL shorter than critical section; no fencing token
+20. **Event Bus** — Silent event drops, ordering violations, no consumer deduplication
+21. **Leader Election** — Split-brain with stale local leadership flag
+22. **Distributed Counter** — Stale snapshot reads; sharded counter eventually consistent
 
 ## Your Task (90 minutes)
 

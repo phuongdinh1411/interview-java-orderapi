@@ -373,3 +373,147 @@ public boolean isDuplicate(String customerEmail, String productId) {
     return isDup.get();
 }
 ```
+
+---
+
+## Bug 40: Distributed Cache — Stale reads (no read-your-own-writes)
+
+**File:** `DistributedCacheService.java`
+**Issue:** `put()` schedules a delayed write (500ms propagation via thread pool) but `get()` reads directly from `sharedStore`. A caller that does `put("order:123", data)` then immediately `get("order:123")` gets `Optional.empty()` because propagation hasn't completed. In multi-node deployments, this models write-behind caching where Node A's write hasn't reached the shared store that Node B reads from.
+**Fix:** Either write-through (put directly to sharedStore synchronously), or maintain a local write-buffer that get() checks before the shared store:
+```java
+public void put(String key, Object value) {
+    sharedStore.put(key, new CacheEntry(value, System.currentTimeMillis())); // synchronous
+}
+```
+
+## Bug 41: Distributed Cache — Invalidation reordering
+
+**File:** `DistributedCacheService.java`
+**Issue:** Both `put()` and `invalidate()` use a FixedThreadPool(2) for delayed propagation. A sequence of `invalidate("X")` then `put("X", newValue)` can have the put's task complete BEFORE the invalidate's task (thread pool ordering is non-deterministic). Result: new value arrives in sharedStore, then the stale invalidate removes it. Cache is empty when it should contain the new value.
+**Fix:** Use a single-threaded executor to preserve operation ordering:
+```java
+private final ExecutorService propagationExecutor = Executors.newSingleThreadExecutor();
+```
+Or apply operations synchronously and use versioning to reject stale invalidations.
+
+## Bug 42: Distributed Lock — TTL shorter than critical section
+
+**File:** `DistributedLockService.java`
+**Issue:** `LOCK_TTL_MS = 2000` (2 seconds). The critical section it guards (stock check + reserve in `OrderService`, which under load with `enrichOrderData`'s 50ms/item sleep) can exceed 2 seconds. After TTL expires, the cleanup scheduler removes the lock. A second request acquires the now-free lock. Both requests are in the critical section simultaneously — oversell.
+**Fix:** Either:
+- Set TTL to well above worst-case operation time (e.g., 30s)
+- Implement lock renewal (heartbeat extends TTL while holder is alive)
+- Use a watchdog thread that auto-extends until explicitly released
+
+## Bug 43: Distributed Lock — No fencing token
+
+**File:** `DistributedLockService.java`
+**Issue:** `acquireLock()` returns `boolean`, not a monotonically-increasing fencing token. When caller A's lock expires (Bug 42) and caller B acquires the lock, caller A has no way to detect its lock was revoked. A's subsequent write to the repository overwrites B's valid write (lost update). This is the exact scenario Martin Kleppmann described in his Redlock criticism.
+**Fix:** Return a fencing token (monotonic counter) from `acquireLock()`. The storage layer must reject writes with a token older than the last accepted one:
+```java
+private final AtomicLong fenceCounter = new AtomicLong(0);
+
+public long acquireLock(String resourceKey) { // returns 0 on failure, token on success
+    long token = fenceCounter.incrementAndGet();
+    LockEntry entry = new LockEntry(Thread.currentThread().getName(), System.currentTimeMillis(), LOCK_TTL_MS, token);
+    if (locks.putIfAbsent(resourceKey, entry) == null) {
+        return token;
+    }
+    return 0;
+}
+```
+
+## Bug 44: Event Bus — Silent event drop (at-most-once)
+
+**File:** `EventBusService.java` → `publish()`
+**Issue:** `eventQueue.offer(event)` returns `false` when the bounded queue (capacity 10) is full. Return value is ignored — no logging, no dead-letter queue, no exception. Under flash-sale burst (20 orders/second), events 11+ are silently lost. Any downstream processing (analytics, notifications, inventory sync) never happens for dropped events.
+**Fix:** Either:
+- Use `put()` (blocks until space available — backpressure)
+- Check `offer()` return and throw/log/dead-letter on failure
+- Use unbounded queue with backpressure upstream
+```java
+public void publish(OrderEvent event) {
+    if (!eventQueue.offer(event)) {
+        throw new IllegalStateException("Event queue full, rejecting: " + event.getEventId());
+    }
+}
+```
+
+## Bug 45: Event Bus — Ordering violation across consumers
+
+**File:** `EventBusService.java` → `dispatchLoop()`
+**Issue:** Dispatcher reads events from queue (FIFO) but submits them to `consumerPool` (3 threads). Two events for the same order — e.g., ORDER_CREATED then ORDER_CANCELLED — can execute in reverse order if thread scheduling puts the second event's task on an idle thread while the first is still waiting for a thread. Net effect: stock released (cancel) then reserved (create) — phantom reservation.
+**Fix:** Partition by key — ensure all events for the same orderId go to the same thread:
+```java
+int partition = Math.abs(event.getOrderId().hashCode()) % consumerPool.size();
+// Submit to partition-specific single-threaded executor
+```
+Or use a per-key sequential executor (like Kafka's partition-by-key guarantee).
+
+## Bug 46: Event Bus — No consumer-side deduplication
+
+**File:** `EventBusService.java` → `dispatchLoop()` catch block
+**Issue:** On handler exception, the event is re-queued via `eventQueue.offer(event)`. But handlers have no idempotency check — no "have I already processed eventId X?" set. A transient failure causes retry, handler processes the same inventory adjustment twice (double-deduct or double-credit).
+**Fix:** Maintain a processed-event-ID set in consumers:
+```java
+private final Set<String> processedEvents = ConcurrentHashMap.newKeySet();
+
+void handleEvent(OrderEvent event) {
+    if (!processedEvents.add(event.getEventId())) {
+        return; // already processed
+    }
+    // ... process event ...
+}
+```
+
+## Bug 47: Leader Election — Split-brain dual leader
+
+**File:** `LeaderElectionService.java`
+**Issue:** `isLeader()` returns a **local** `volatile boolean`. The heartbeat loop self-elects when it detects timeout (`currentTime - lastHeartbeatMs > ELECTION_TIMEOUT_MS`). But the OLD leader's boolean is never revoked by an external signal — only its own heartbeat loop sets it. If the scheduler thread is delayed (GC pause, thread starvation), the old leader still returns `isLeader() == true` while the new leader has already self-elected. Both nodes execute leader-only operations simultaneously (e.g., enrichment runs twice, or both trigger batch jobs).
+**Fix:** Leadership must be verified against shared state on every `isLeader()` call, not cached locally. In real systems: check ZooKeeper ephemeral node ownership, or verify lease hasn't been revoked:
+```java
+public boolean isLeader() {
+    // Must verify against shared state, not local flag
+    return localNodeId.equals(sharedLeaderStore.get("leader"));
+}
+```
+
+## Bug 48: Distributed Counter — Stale snapshot reads
+
+**File:** `DistributedCounterService.java`
+**Issue:** `getCount()` returns `localSnapshot` which is refreshed every 5 seconds by summing shards. Between refreshes, the returned value is stale. Under high write throughput (flash sale), the count can be off by hundreds. A caller checking "how many orders have been placed?" gets a significantly outdated answer. This is how real distributed counters (DynamoDB, Cassandra) work, but the staleness is a bug if strong consistency is expected.
+**Fix:** For accurate count, sum shards on demand (trades latency for accuracy):
+```java
+public long getCount() {
+    long sum = 0;
+    for (AtomicLong shard : shards) {
+        sum += shard.get();
+    }
+    return sum;
+}
+```
+Or document and accept eventual consistency with bounded staleness guarantee.
+
+## Bug 49: Distributed Cache — Thundering herd (cache stampede)
+
+**File:** `DistributedCacheService.java` → `get()`
+**Issue:** When a cache entry expires (TTL check returns empty), ALL concurrent callers see the miss simultaneously. Each independently goes to the backend to repopulate. With N nodes and M threads per node, a popular key's expiry causes N×M simultaneous backend hits. No singleflight/mutex to ensure only one thread repopulates.
+**Fix:** Use a lock-per-key to ensure single repopulation (singleflight pattern):
+```java
+private final ConcurrentHashMap<String, Object> repopLocks = new ConcurrentHashMap<>();
+
+public Optional<Object> getOrCompute(String key, Supplier<Object> loader) {
+    Optional<Object> cached = get(key);
+    if (cached.isPresent()) return cached;
+    
+    Object lock = repopLocks.computeIfAbsent(key, k -> new Object());
+    synchronized (lock) {
+        cached = get(key); // double-check after acquiring lock
+        if (cached.isPresent()) return cached;
+        Object value = loader.get();
+        put(key, value);
+        return Optional.of(value);
+    }
+}
+```

@@ -1,6 +1,8 @@
 package com.practice.orderapi.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.practice.orderapi.distributed.DistributedCounterService;
+import com.practice.orderapi.distributed.LeaderElectionService;
 import com.practice.orderapi.dto.CreateOrderRequest;
 import com.practice.orderapi.dto.OrderResponse;
 import com.practice.orderapi.exception.OrderNotFoundException;
@@ -42,6 +44,12 @@ class OrderControllerTest {
 
     @MockBean
     private InventoryService inventoryService;
+
+    @MockBean
+    private DistributedCounterService orderCounter;
+
+    @MockBean
+    private LeaderElectionService leaderElection;
 
     @Autowired
     private ObjectMapper objectMapper;
