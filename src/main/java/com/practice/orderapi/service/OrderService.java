@@ -20,14 +20,20 @@ import java.util.stream.Collectors;
 public class OrderService {
 
     private final OrderRepository orderRepository;
+    private final InventoryService inventoryService;
+    private final DuplicateOrderDetector duplicateDetector;
 
     // Simple cache for getAllOrders
     private List<OrderResponse> ordersCache = null;
     private long cacheTimestamp = 0;
     private static final long CACHE_TTL_MS = 30_000;
 
-    public OrderService(OrderRepository orderRepository) {
+    public OrderService(OrderRepository orderRepository,
+                        InventoryService inventoryService,
+                        DuplicateOrderDetector duplicateDetector) {
         this.orderRepository = orderRepository;
+        this.inventoryService = inventoryService;
+        this.duplicateDetector = duplicateDetector;
     }
 
     public List<OrderResponse> getAllOrders() {
@@ -62,6 +68,14 @@ public class OrderService {
     }
 
     public OrderResponse createOrder(CreateOrderRequest request) {
+        // Check for duplicate order (same customer + product within time window)
+        if (request.getItems() != null && !request.getItems().isEmpty()) {
+            String firstProductId = request.getItems().get(0).getProductId();
+            if (duplicateDetector.isDuplicate(request.getCustomerEmail(), firstProductId)) {
+                throw new IllegalStateException("Duplicate order detected. Please wait before reordering.");
+            }
+        }
+
         List<OrderItem> items = request.getItems().stream()
                 .map(itemReq -> new OrderItem(
                         itemReq.getProductId(),
@@ -70,6 +84,18 @@ public class OrderService {
                         itemReq.getUnitPrice()
                 ))
                 .collect(Collectors.toList());
+
+        // Verify stock availability for all items
+        for (OrderItem item : items) {
+            if (!inventoryService.hasStock(item.getProductId(), item.getQuantity())) {
+                throw new IllegalStateException("Insufficient stock for product: " + item.getProductId());
+            }
+        }
+
+        // Reserve stock after checking all items
+        for (OrderItem item : items) {
+            inventoryService.reserveStock(item.getProductId(), item.getQuantity());
+        }
 
         Order order = new Order();
         order.setId(UUID.randomUUID().toString());

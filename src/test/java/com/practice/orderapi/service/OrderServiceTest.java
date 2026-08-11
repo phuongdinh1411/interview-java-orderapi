@@ -29,6 +29,12 @@ class OrderServiceTest {
     @Mock
     private OrderRepository orderRepository;
 
+    @Mock
+    private InventoryService inventoryService;
+
+    @Mock
+    private DuplicateOrderDetector duplicateDetector;
+
     @InjectMocks
     private OrderService orderService;
 
@@ -77,6 +83,9 @@ class OrderServiceTest {
     @Test
     void createOrder_validRequest_savesAndReturns() {
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(inventoryService.hasStock(any(), any(Integer.class))).thenReturn(true);
+        when(inventoryService.reserveStock(any(), any(Integer.class))).thenReturn(true);
+        when(duplicateDetector.isDuplicate(any(), any())).thenReturn(false);
 
         CreateOrderRequest request = new CreateOrderRequest();
         try {

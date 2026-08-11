@@ -5,6 +5,7 @@ import com.practice.orderapi.dto.CreateOrderRequest;
 import com.practice.orderapi.dto.OrderResponse;
 import com.practice.orderapi.exception.OrderNotFoundException;
 import com.practice.orderapi.model.OrderStatus;
+import com.practice.orderapi.service.InventoryService;
 import com.practice.orderapi.service.OrderService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,7 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {com.practice.orderapi.filter.AuthFilter.class,
                            com.practice.orderapi.filter.RateLimitFilter.class,
-                           com.practice.orderapi.filter.IdempotencyFilter.class}))
+                           com.practice.orderapi.filter.IdempotencyFilter.class,
+                           com.practice.orderapi.ai.AiCostRateLimitFilter.class}))
 class OrderControllerTest {
 
     @Autowired
@@ -37,6 +39,9 @@ class OrderControllerTest {
 
     @MockBean
     private OrderService orderService;
+
+    @MockBean
+    private InventoryService inventoryService;
 
     @Autowired
     private ObjectMapper objectMapper;

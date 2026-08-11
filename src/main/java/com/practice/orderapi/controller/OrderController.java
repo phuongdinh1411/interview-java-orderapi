@@ -3,6 +3,7 @@ package com.practice.orderapi.controller;
 import com.practice.orderapi.dto.CreateOrderRequest;
 import com.practice.orderapi.dto.OrderResponse;
 import com.practice.orderapi.dto.UpdateStatusRequest;
+import com.practice.orderapi.service.InventoryService;
 import com.practice.orderapi.service.OrderService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,9 +17,11 @@ import java.util.Map;
 public class OrderController {
 
     private final OrderService orderService;
+    private final InventoryService inventoryService;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, InventoryService inventoryService) {
         this.orderService = orderService;
+        this.inventoryService = inventoryService;
     }
 
     @GetMapping
@@ -50,5 +53,11 @@ public class OrderController {
     public ResponseEntity<Map<String, String>> deleteOrder(@PathVariable String id) {
         orderService.deleteOrder(id);
         return ResponseEntity.ok(Map.of("message", "Order deleted", "id", id));
+    }
+
+    @GetMapping("/stock/{productId}")
+    public ResponseEntity<Map<String, Object>> getStock(@PathVariable String productId) {
+        int available = inventoryService.getStock(productId);
+        return ResponseEntity.ok(Map.of("productId", productId, "available", available));
     }
 }

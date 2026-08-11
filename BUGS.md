@@ -285,3 +285,91 @@ try {
 **File:** `AiCostRateLimitFilter.java` → `estimateRequestCost()`
 **Issue:** `750 * 0.00003` produces imprecise IEEE 754 result. Over thousands of requests, budget tracking diverges from reality. Small but compounds.
 **Fix:** Use `BigDecimal` or integer arithmetic in micro-dollars.
+
+---
+
+## Bug 35: Inventory — HashMap not thread-safe
+
+**File:** `InventoryService.java`
+**Issue:** `stock` is a plain `HashMap`. Under concurrent flash-sale traffic, concurrent `put()` calls cause lost updates or `ConcurrentModificationException`. Internal resize + concurrent write can corrupt the bucket array.
+**Fix:** Use `ConcurrentHashMap` instead of `HashMap`.
+
+## Bug 36: Inventory — Non-atomic check-then-reserve (TOCTOU)
+
+**File:** `OrderService.java` → `createOrder()` + `InventoryService.java`
+**Issue:** `hasStock()` and `reserveStock()` are separate calls with no lock. 100 concurrent requests all call `hasStock("prod-flash-1", 1)` for an item with 5 units. All 100 see `available >= 1` as true. Then all 100 call `reserveStock()` — each reads 5, writes 4. Stock goes negative or stays at 4 (last-writer-wins). Massive oversell.
+**Fix:** Make check-and-decrement atomic. Either:
+```java
+public synchronized boolean reserveStock(String productId, int quantity) {
+    int available = stock.getOrDefault(productId, 0);
+    if (available >= quantity) {
+        stock.put(productId, available - quantity);
+        return true;
+    }
+    return false;
+}
+```
+Or use `ConcurrentHashMap.compute()`:
+```java
+AtomicBoolean success = new AtomicBoolean(false);
+stock.compute(productId, (k, v) -> {
+    int current = v != null ? v : 0;
+    if (current >= quantity) {
+        success.set(true);
+        return current - quantity;
+    }
+    return current;
+});
+return success.get();
+```
+Remove the separate `hasStock()` call in `OrderService` — use only `reserveStock()` which does both check and deduct atomically.
+
+## Bug 37: Inventory — Check-all-then-reserve-all pattern
+
+**File:** `OrderService.java` → `createOrder()`
+**Issue:** First loop checks stock for ALL items, second loop reserves. Between checking item 1 and reserving it, another thread can take that stock. Multi-item orders are especially vulnerable — the window between check and reserve grows with item count.
+**Fix:** Reserve items one at a time in a single loop. If a later item fails, rollback earlier reservations:
+```java
+List<OrderItem> reserved = new ArrayList<>();
+try {
+    for (OrderItem item : items) {
+        if (!inventoryService.reserveStock(item.getProductId(), item.getQuantity())) {
+            throw new IllegalStateException("Insufficient stock: " + item.getProductId());
+        }
+        reserved.add(item);
+    }
+} catch (IllegalStateException e) {
+    // Rollback already-reserved items
+    for (OrderItem r : reserved) {
+        inventoryService.releaseStock(r.getProductId(), r.getQuantity());
+    }
+    throw e;
+}
+```
+
+## Bug 38: Duplicate Detection — HashMap not thread-safe
+
+**File:** `DuplicateOrderDetector.java`
+**Issue:** `recentOrders` is a plain `HashMap`. Concurrent flash-sale requests cause race conditions: `get()` and `put()` interleave, causing missed duplicates or `ConcurrentModificationException`.
+**Fix:** Use `ConcurrentHashMap`.
+
+## Bug 39: Duplicate Detection — TOCTOU race in check-then-record
+
+**File:** `DuplicateOrderDetector.java` → `isDuplicate()`
+**Issue:** `get()` followed by `put()` is not atomic. Two identical requests arrive simultaneously: both call `get(key)`, both get `null`, both call `put(key, now)`, both return `false`. The duplicate gets through.
+**Fix:** Use `ConcurrentHashMap.compute()` or `putIfAbsent()` for atomic check-and-insert:
+```java
+public boolean isDuplicate(String customerEmail, String productId) {
+    String key = customerEmail + ":" + productId;
+    long now = System.currentTimeMillis();
+    AtomicBoolean isDup = new AtomicBoolean(false);
+    recentOrders.compute(key, (k, lastTime) -> {
+        if (lastTime != null && (now - lastTime) < DEDUP_WINDOW_MS) {
+            isDup.set(true);
+            return lastTime; // keep original timestamp
+        }
+        return now;
+    });
+    return isDup.get();
+}
+```

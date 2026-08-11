@@ -28,6 +28,7 @@ No database or external dependencies required — everything runs in-memory.
 | POST | /api/ai/completions/stream | AI completion (streaming SSE) |
 | POST | /api/ai/completions/tool-result | Submit tool call result |
 | GET | /api/ai/usage | Usage stats for tenant |
+| GET | /api/orders/stock/{productId} | Check inventory stock |
 
 ### Authentication
 
@@ -94,6 +95,8 @@ Users have reported the following categories of problems:
 13. **Tool Calling** — Agent tool-call sessions leak across tenants; no input validation
 14. **Usage Metering** — Token counters drift under concurrent load; billing inaccuracies
 15. **Cost-Based Rate Limiting** — Budget enforcement fails under concurrency; overdraft possible
+16. **Inventory / Flash Sale** — Stock oversells under concurrent orders; race conditions in reservation
+17. **Duplicate Detection** — Duplicate order detector fails under concurrent load; not thread-safe
 
 ## Your Task (90 minutes)
 
@@ -121,3 +124,10 @@ mvn test
 The application starts with 3 orders for testing:
 - ord-001, ord-002 (tenant: acme)
 - ord-003 (tenant: globex)
+
+Pre-seeded inventory stock:
+- prod-1: 100 units
+- prod-2: 50 units
+- prod-3: 10 units
+- prod-4: 25 units
+- prod-flash-1: 5 units (flash sale item — limited stock)
