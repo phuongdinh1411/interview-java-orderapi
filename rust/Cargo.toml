@@ -1,0 +1,27 @@
+[package]
+name = "interview-order-api"
+version = "0.1.0"
+edition = "2021"
+description = "Interview practice: in-memory Order Management API with 49 deliberately planted bugs (Rust/axum port)"
+
+[lib]
+name = "interview_order_api"
+path = "src/lib.rs"
+
+[[bin]]
+name = "interview-order-api"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+tower = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+futures = "0.3"
+
+[dev-dependencies]
+tower = { version = "0.4", features = ["util"] }
+http-body-util = "0.1"

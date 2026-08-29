@@ -4,44 +4,99 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Interview-practice repo, NOT a real service. Spring Boot 3.2.5 / Java 17 Order Management REST API with **~49 deliberately planted bugs**. Runs fully in-memory — no DB, no external deps.
+Interview-practice **monorepo**, NOT a real service. The same in-memory Order
+Management REST API with **49 deliberately planted bugs**, implemented three
+times — one per language subfolder:
 
-`BUGS.md` is the answer key: every bug numbered with file, root cause, and fix. `README.md` frames it as a 90-minute "find and fix the bugs" exercise across 22 categories (serialization, error handling, concurrency, multi-tenancy, distributed-systems primitives).
+| Dir | Stack | Build/run | Test |
+|-----|-------|-----------|------|
+| `java/`   | Spring Boot 3.2.5 / Java 17 | `mvn spring-boot:run` (:8080) | `mvn test` |
+| `python/` | FastAPI + uvicorn           | `uvicorn app.main:app` (:8000) | `pytest` |
+| `rust/`   | axum 0.7 + tokio            | `cargo run` (:8080) | `cargo test` |
 
-Implication for edits: code that looks wrong is usually wrong *on purpose*. Before "fixing" something, check `BUGS.md` — the user may be practicing and want to find it themselves, or may want a specific planted bug fixed. Ask if scope is unclear. Don't sweep-fix bugs unprompted.
+Each subfolder has its own `README.md` and `BUGS.md`. The 49 bug numbers/titles
+are identical across all three; per-language files/lines differ. Everything runs
+fully in-memory — no DB, no external deps.
+
+`<lang>/BUGS.md` is the answer key: every bug numbered with file, root cause, and
+fix. Each `README.md` frames a "find and fix the bugs" exercise.
+
+Implication for edits: **code that looks wrong is usually wrong on purpose.**
+Before "fixing" anything, check that folder's `BUGS.md` — the user may be
+practicing and want to find it themselves, or want a specific planted bug fixed.
+Ask if scope is unclear. Don't sweep-fix bugs unprompted. When changing a bug in
+one language, consider whether parity with the other two matters.
 
 ## Commands
 
 ```bash
-mvn clean compile          # build
-mvn spring-boot:run        # run on :8080
-mvn test                   # all tests
+# Java
+cd java && mvn clean compile && mvn spring-boot:run
 mvn test -Dtest=OrderServiceTest                       # single class
 mvn test -Dtest=OrderControllerTest#createOrder_valid  # single method
+
+# Python
+cd python && python -m venv .venv && source .venv/bin/activate
+pip install fastapi uvicorn 'pydantic>=2.6' pytest httpx
+uvicorn app.main:app --reload                          # :8000
+pytest tests/test_orders.py::test_health               # single test
+
+# Rust
+cd rust && cargo run                                   # :8080
+cargo test --test api_tests health_is_up               # single test
 ```
 
-Note: `application.properties` sets `write-dates-as-timestamps=true` — that is Bug 2, not a config to preserve.
+Note (Java): `application.properties` sets `write-dates-as-timestamps=true` —
+that is Bug 2, not config to preserve. The datetime-as-array shape is
+reproduced by a custom serializer in python (`field_serializer`) and rust
+(`dt_as_array`).
 
-## Auth for manual testing
+## Auth for manual testing (all three)
 
-`/api/orders` needs `Authorization: Bearer <token>`. Test tokens: `token-admin-acme`, `token-user-acme`, `token-admin-globex`, `token-user-globex` (pattern: `token-<role>-<tenant>`). Seeded orders: ord-001/ord-002 (acme), ord-003 (globex).
+Non-public routes need `Authorization: Bearer <token>`. Tokens:
+`token-admin-acme`, `token-user-acme`, `token-admin-globex`, `token-user-globex`
+(pattern `token-<role>-<tenant>`). Public: `/api/health`, `/api/v1/orders`,
+`/api/v2/orders`. Seed orders: ord-001/ord-003 (acme), ord-002 (globex). Stock:
+prod-1=100, prod-2=50, prod-3=10, prod-4=25, prod-flash-1=5.
 
-## Architecture
+Middleware/filter chain (runtime order, all three): RateLimit(1) → Auth(2) →
+Idempotency(3) → AiCost(4).
 
-Standard Spring layered flow — Controller → Service → in-memory Repository — wrapped in a servlet Filter chain, plus two feature clusters (`ai/`, `distributed/`) that exist mainly to host their bug categories.
+## Architecture (shared shape)
 
-**Request path.** Servlet filters run before controllers (`filter/`): `AuthFilter` (token validation, sets tenant/role request attributes), `RateLimitFilter`, `IdempotencyFilter` (+ `CachedResponseWrapper` to buffer responses for replay). Filters set request attributes that downstream services rely on for tenant scoping — many multi-tenancy bugs live in this handoff.
+Controller/handler → Service → in-memory Repository, wrapped in a
+filter/middleware chain, plus two feature clusters (`ai/`, `distributed/`) that
+exist mainly to host their bug categories.
 
-**Core domain.** `controller/OrderController` → `service/OrderService` → `repository/OrderRepository` (in-memory map; already exposes `findAllByTenantId` even where callers wrongly use `findAll`). `model/` holds `Order`/`OrderItem`/`OrderStatus`; `dto/` holds request/response shapes; Jackson (de)serialization config in `config/AppConfig` + `application.properties`. `exception/GlobalExceptionHandler` centralizes error responses.
+- **Java** (`java/src/main/java/com/practice/orderapi/`): servlet `filter/`,
+  `controller/`→`service/`→`repository/`, `model/`, `dto/`, `config/AppConfig` +
+  `application.properties`, `exception/GlobalExceptionHandler`, `versioning/`,
+  `ai/`, `distributed/`. Tests in `java/src/test/` (weak on purpose — Bugs 7–8).
+- **Python** (`python/app/`): `middleware/`, `controllers/`→`services/`→
+  `repository.py`, `models.py`, `dtos.py`, `config.py`, `main.py`, `distributed/`.
+  Tests in `python/tests/`.
+- **Rust** (`rust/src/`): `middleware/` (axum layers),
+  `handlers/`→`services/`→`repository.rs`, `models.rs`, `dtos.rs`, `config.rs`,
+  `state.rs` (shared `AppState`), `lib.rs` (`build_router`), `main.rs`,
+  `distributed/`. Tests in `rust/tests/`.
 
-**Versioning.** `versioning/OrderControllerV1` and `OrderControllerV2` serve `/api/v1` and `/api/v2` — V2 intentionally breaks V1 contract assumptions.
+The repository in each already exposes a tenant-scoped finder even where callers
+wrongly use the unscoped one (Bug 14). The `distributed/` cluster is a
+single-process *simulation* of distributed primitives (lock, leader, event bus,
+counter, cache), each carrying classic concurrency/consistency bugs.
 
-**AI cluster (`ai/`).** `AiCompletionController` → `AiCompletionService` (sync + SSE streaming + tool-call result submission), `AiUsageService` (per-tenant token metering), `AiCostRateLimitFilter` (budget enforcement). Bug themes: thread/connection leaks in streaming, cross-tenant session leakage, counter drift, budget overdraft under concurrency.
+## Language-form notes (Rust)
 
-**Distributed cluster (`distributed/`).** Single-process *simulations* of distributed primitives, each carrying classic concurrency/consistency bugs: `DistributedLockService` (TTL < critical section, no fencing token), `LeaderElectionService` (split-brain via stale local flag), `EventBusService` (drops, ordering, no dedup), `DistributedCounterService` (sharded, stale reads), `DistributedCacheService` (write-behind, invalidation races, cache stampede). `service/InventoryService` + `service/DuplicateOrderDetector` cover flash-sale oversell and non-thread-safe dedup.
-
-**Tests (`src/test/`).** `OrderControllerTest`, `OrderServiceTest`. Intentionally weak (assert list size, not content; no error-path coverage) — that weakness is itself Bugs 7–8. Strengthening assertions is part of the exercise.
+Rust's `Send + Sync` rules forbid the literal Java data races. The "HashMap not
+thread-safe" bugs (26/35/38) are reproduced as the same logic defect — a `Mutex`
+released between check and act (TOCTOU) — and the window-reset races (11/32) use
+`Relaxed` `load`/`store` instead of CAS. See `rust/BUGS.md` → *Language-form
+notes*. Python reproduces them literally (plain `dict` + non-atomic
+read-modify-write; GIL caveat noted in `python/BUGS.md`).
 
 ## Bug categories → where they live
 
-Concurrency/thread-safety issues dominate and cluster in filters (`filter/`), `ai/`, and `distributed/`. Serialization/validation/error-handling bugs cluster in `dto/`, `config/`, `controller/`, `exception/`. Consult `BUGS.md` by number for the exact file and intended fix.
+Concurrency/thread-safety issues dominate and cluster in the middleware/filter
+chain, `ai/`, and `distributed/`. Serialization/validation/error-handling bugs
+cluster in the DTO/config/handler/exception layers. Consult the relevant
+`<lang>/BUGS.md` by number for the exact file and intended fix.
