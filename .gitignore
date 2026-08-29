@@ -8,3 +8,12 @@ target/
 *.mv.db
 .idea/
 *.iml
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.ruff_cache/
