@@ -3,6 +3,7 @@
 In-memory Order Management REST API with **49 deliberately planted bugs**.
 Same exercise as the Java project (`../java`), reimplemented on FastAPI. Answer
 key: [`BUGS.md`](./BUGS.md). Find and fix the bugs — they are the point.
+Build/plant/fix narrative: [`DEVELOPMENT.md`](./DEVELOPMENT.md).
 
 ## Stack
 

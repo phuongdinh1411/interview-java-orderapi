@@ -4,6 +4,8 @@
 
 You've joined a team that maintains this Order Management REST API. The service has been in production but users are reporting issues. Your task is to identify and fix the problems.
 
+Answer key: [`BUGS.md`](./BUGS.md). Build/plant/fix narrative: [`DEVELOPMENT.md`](./DEVELOPMENT.md).
+
 ## Setup
 
 ```bash

@@ -20,7 +20,11 @@ bus, counter, cache).
 | [`rust/`](./rust)     | axum 0.7 + tokio            | `cargo run`          | `cargo test` | 8080 |
 
 Each subfolder has its own `README.md` (setup, endpoints, curl repros) and
-`BUGS.md` (the answer key).
+`BUGS.md` (the answer key). Each also has a `DEVELOPMENT.md` — a build/plant/fix
+narrative that scaffolds the service layer by layer, planting each bug where it
+lives, then walks the intended fix for all 49:
+[java](./java/DEVELOPMENT.md), [python](./python/DEVELOPMENT.md),
+[rust](./rust/DEVELOPMENT.md).
 
 ## Shared contract (identical across all three)
 
